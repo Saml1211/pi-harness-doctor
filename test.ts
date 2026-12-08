@@ -78,8 +78,6 @@ const toolRes = await doctorTool.execute("call-doc-1", { playChime: false }, con
 assert(toolRes.content[0].text.includes("Harness Doctor Report"), "Tool execution must output report");
 console.log("✓ Pi 5-argument tool.execute contract verified");
 
-console.log("\nALL TESTS PASSED! pi-harness-doctor is fully hardened.");
-
 // self-compact threshold reporting mirrors self-compact's resolveConfig
 {
   const { selfCompactThresholds } = await import("./index.ts");
@@ -128,6 +126,18 @@ console.log("\nALL TESTS PASSED! pi-harness-doctor is fully hardened.");
   assert.match(msg("adw (verification gate)"), /Installed \(loaded;/);
   assert.match(msg("auto-validate"), /^Installed \(loaded\)|Missing components/, "auto-validate seen via its command");
   assert.doesNotMatch(msg("auto-validate"), /not found/);
+
+  if (process.platform === "win32") {
+    const host = await import("@earendil-works/pi-coding-agent");
+    const shellPath = host.getShellConfig().shell;
+    const effective = { ...fakePi, getSettings: () => ({ shellPath }) };
+    const checked = await runHarnessDoctor(process.cwd(), { pi: effective as any });
+    const shellProbe = checked.probes.find((p) => p.name === "auto-validate")!;
+    assert.doesNotMatch(shellProbe.message, /Missing components:[^;]*\b(?:bash|shell)\b/, "installed Pi's usable shell must pass its actual transport: " + shellProbe.message);
+    const invalid = { ...fakePi, getSettings: () => ({ shellPath: shellPath + ".not-present" }) };
+    const broken = await runHarnessDoctor(process.cwd(), { pi: invalid as any });
+    assert.match(broken.probes.find((p) => p.name === "auto-validate")!.message, /Missing components:[^;]*\b(?:bash|shell)\b/, "do not mask a broken configured shell");
+  }
 
   const win = await runHarnessDoctor(process.cwd(), { platform: "win32" });
   const na = win.probes.filter((p) => p.na).map((p) => p.name).sort();
@@ -217,3 +227,4 @@ console.log(JSON.stringify(rep.probes.find((p) => p.name === "auto-validate")));
 } finally {
   fs2.rmSync(sandbox, { recursive: true, force: true });
 }
+console.log("\nHarness Doctor checks passed.");

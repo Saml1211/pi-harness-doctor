@@ -131,9 +131,9 @@ const notFound = (file: string) => `Not registered with Pi and ~/.pi/agent/exten
 const PROBE_TIMEOUT_MS = 3000;
 
 // No shell: cmd.exe on Windows does not honour single quotes.
-function runs(cmd: string, args: string[], input?: string): boolean {
+function runs(cmd: string, args: string[], input?: string, env?: NodeJS.ProcessEnv): boolean {
   try {
-    execFileSync(cmd, args, { stdio: [input === undefined ? "ignore" : "pipe", "ignore", "ignore"], input, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL" });
+    execFileSync(cmd, args, { stdio: [input === undefined ? "ignore" : "pipe", "ignore", "ignore"], input, env, windowsHide: true, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL" });
     return true;
   } catch {
     return false;
@@ -143,12 +143,18 @@ function runs(cmd: string, args: string[], input?: string): boolean {
 // Windows: `bash` on PATH may be WSL, so probe the shell Pi itself would use (Git Bash by default).
 async function shellWorks(win: boolean, shellPath?: string): Promise<boolean> {
   if (!win) return runs("bash", ["-c", "exit 0"]);
+  const host = await import("@earendil-works/pi-coding-agent").catch(() => undefined);
+  // A standalone test may have no Pi SDK; do not mask a broken *configured* shell with fallback Git Bash.
+  if (!host?.getShellConfig) return runs(shellPath ?? join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe"), ["-c", "exit 0"]);
   try {
-    const { getShellConfig } = await import("@earendil-works/pi-coding-agent");
-    const c = getShellConfig(shellPath);
-    return c.commandTransport === "stdin" ? runs(c.shell, c.args, "exit 0\n") : runs(c.shell, [...c.args, "exit 0"]);
-  } catch {}
-  return runs(join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe"), ["-c", "exit 0"]);
+    const c = host.getShellConfig(shellPath);
+    if (c.commandTransport === "stdin") return runs(c.shell, c.args, "exit 0\n");
+    if (c.commandTransport === "env") {
+      const key = host.SHELL_COMMAND_ENV_VAR;
+      return typeof key === "string" && !!key && runs(c.shell, c.args, undefined, { ...process.env, [key]: "exit 0" });
+    }
+    return runs(c.shell, [...c.args, "exit 0"]);
+  } catch { return false; }
 }
 
 export async function runHarnessDoctor(cwd = process.cwd(), opts: DoctorOptions = {}): Promise<DoctorReport> {
